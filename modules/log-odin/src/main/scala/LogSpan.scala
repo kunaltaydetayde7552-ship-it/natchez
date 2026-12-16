@@ -31,7 +31,8 @@ private[logodin] final case class LogSpan[F[_]: Sync: Logger](
     timestamp: Instant,
     fields: Ref[F, Map[String, Json]],
     children: Ref[F, List[JsonObject]],
-    options: Span.Options
+    options: Span.Options,
+    format: Json => String
 ) extends Span.Default[F] {
   import LogSpan._
 
@@ -80,7 +81,7 @@ private[logodin] final case class LogSpan[F[_]: Sync: Logger](
 
   def makeSpan(label: String, options: Span.Options): Resource[F, Span[F]] =
     Resource
-      .makeCase(LogSpan.child(this, label, options))(LogSpan.finish[F])
+      .makeCase(LogSpan.child(this, label, options))(LogSpan.finish(format))
       .widen
 
   def json(finish: Instant, exitCase: ExitCase): F[JsonObject] =
@@ -157,12 +158,12 @@ private[logodin] object LogSpan {
   private def now[F[_]: Sync]: F[Instant] =
     Sync[F].delay(Instant.now)
 
-  def finish[F[_]: Sync: Logger]: (LogSpan[F], ExitCase) => F[Unit] = { (span, exitCase) =>
+  def finish[F[_]: Sync: Logger](format: Json => String): (LogSpan[F], ExitCase) => F[Unit] = { (span, exitCase) =>
     for {
       n <- now
       j <- span.json(n, exitCase)
       _ <- span.parent match {
-        case None | Some(Left(_)) => Logger[F].info(Json.fromJsonObject(j).spaces2)
+        case None | Some(Left(_)) => Logger[F].info(format(Json.fromJsonObject(j)))
         case Some(Right(s))       => s.children.update(j :: _)
       }
     } yield ()
@@ -187,13 +188,15 @@ private[logodin] object LogSpan {
       timestamp = timestamp,
       fields = fields,
       children = children,
-      options = options
+      options = options,
+      format = parent.format
     )
 
   def root[F[_]: Sync: Logger](
       service: String,
       name: String,
-      options: Span.Options
+      options: Span.Options,
+      format: Json => String
   ): F[LogSpan[F]] =
     for {
       spanId <- uuid[F]
@@ -210,14 +213,16 @@ private[logodin] object LogSpan {
       timestamp = timestamp,
       fields = fields,
       children = children,
-      options = options
+      options = options,
+      format = format
     )
 
   def fromKernel[F[_]: Sync: Logger](
       service: String,
       name: String,
       kernel: Kernel,
-      options: Span.Options
+      options: Span.Options,
+      format: Json => String
   ): F[LogSpan[F]] =
     for {
       traceId <- Sync[F].catchNonFatal(UUID.fromString(kernel.toHeaders(Headers.TraceId)))
@@ -235,16 +240,18 @@ private[logodin] object LogSpan {
       timestamp = timestamp,
       fields = fields,
       children = children,
-      options = options
+      options = options,
+      format = format
     )
 
   def fromKernelOrElseRoot[F[_]: Sync: Logger](
       service: String,
       name: String,
       kernel: Kernel,
-      options: Span.Options
+      options: Span.Options,
+      format: Json => String
   ): F[LogSpan[F]] =
-    fromKernel(service, name, kernel, options).recoverWith { case _: NoSuchElementException =>
-      root(service, name, options)
+    fromKernel(service, name, kernel, options, format).recoverWith { case _: NoSuchElementException =>
+      root(service, name, options, format)
     }
 }

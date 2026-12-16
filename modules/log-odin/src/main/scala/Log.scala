@@ -7,6 +7,7 @@ package logodin
 
 import cats.effect.{Resource, Sync}
 import cats.implicits._
+import io.circe.Json
 import io.odin.Logger
 
 object Log {
@@ -14,27 +15,33 @@ object Log {
   def entryPoint[F[_]: Sync: Logger](
       service: String
   ): EntryPoint[F] =
+    entryPoint(service, (json: Json) => json.spaces2)
+
+  def entryPoint[F[_]: Sync: Logger](
+      service: String,
+      format: Json => String
+  ): EntryPoint[F] =
     new EntryPoint[F] {
 
       def make(span: F[LogSpan[F]]): Resource[F, Span[F]] =
-        Resource.makeCase(span)(LogSpan.finish).widen
+        Resource.makeCase(span)(LogSpan.finish(format)).widen
 
       override def continue(
           name: String,
           kernel: Kernel,
           options: Span.Options
       ): Resource[F, Span[F]] =
-        make(LogSpan.fromKernel(service, name, kernel, options))
+        make(LogSpan.fromKernel(service, name, kernel, options, format))
 
       override def continueOrElseRoot(
           name: String,
           kernel: Kernel,
           options: Span.Options
       ): Resource[F, Span[F]] =
-        make(LogSpan.fromKernelOrElseRoot(service, name, kernel, options))
+        make(LogSpan.fromKernelOrElseRoot(service, name, kernel, options, format))
 
       override def root(name: String, options: Span.Options): Resource[F, Span[F]] =
-        make(LogSpan.root(service, name, options))
+        make(LogSpan.root(service, name, options, format))
 
     }
 
